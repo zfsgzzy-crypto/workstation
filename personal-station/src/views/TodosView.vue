@@ -15,6 +15,7 @@
       <div class="left-panel">
         <!-- 日历卡片 -->
         <el-card class="calendar-card" shadow="never" :body-style="{ padding: '20px' }">
+          <!-- 自定义日历头部：导航和星期 -->
           <div class="calendar-header">
             <div class="calendar-nav">
               <el-button text @click="prevMonth" class="nav-btn">
@@ -28,26 +29,34 @@
             <el-button @click="goToday" class="btn-today" size="small">今天</el-button>
           </div>
 
-          <el-calendar v-model="currentDate" class="custom-calendar" :first-day-of-week="1">
-            <template #header="{ date }">
-              <!-- 自定义星期头部，确保中文且从周一开始 -->
-              <div class="calendar-weekdays">
-                <span v-for="day in weekdays" :key="day">{{ day }}</span>
-              </div>
-            </template>
-            <template #date-cell="{ data }">
-              <div class="calendar-day-cell" @click="selectDate(data.day)">
-                <span class="day-number">{{ data.day.split('-')[2] }}</span>
-                <span
-                  v-if="getUndoneCount(data.day) > 0"
-                  class="todo-dot"
-                >{{ getUndoneCount(data.day) }}</span>
-              </div>
-            </template>
-          </el-calendar>
+          <!-- 星期标题：周一至周日 -->
+          <div class="calendar-weekdays">
+            <span v-for="day in weekdays" :key="day">{{ day }}</span>
+          </div>
+
+          <!-- 手动生成的日历网格，使用唯一且稳定的 key -->
+          <div class="calendar-grid">
+            <div
+              v-for="(day, index) in calendarDays"
+              :key="day.dateStr + '-' + index"  
+              class="calendar-day"
+              :class="{
+                'other-month': !day.isCurrentMonth,
+                'today': day.isToday,
+                'selected': selectedDate === day.dateStr
+              }"
+              @click="selectDate(day.dateStr)"
+            >
+              <span class="day-number">{{ day.day }}</span>
+              <span
+                v-if="day.todoCount > 0"
+                class="todo-dot"
+              >{{ day.todoCount }}</span>
+            </div>
+          </div>
         </el-card>
 
-        <!-- 超时任务区域（无卡片样式） -->
+        <!-- 超时任务区域（无卡片背景） -->
         <div class="overdue-section">
           <div class="overdue-header">
             <h3><i class="fas fa-exclamation-triangle" style="color: #ef4444; margin-right: 8px;"></i>超时任务</h3>
@@ -61,11 +70,8 @@
               <div
                 v-for="todo in overdueTodos"
                 :key="todo.id"
-                class="todo-item"
-                :class="{
-                  completed: todo.completed,
-                  [`priority-${todo.priority}`]: true
-                }"
+                class="overdue-item"
+                :class="{ completed: todo.completed }"
               >
                 <el-checkbox v-model="todo.completed" @change="toggleComplete(todo)" size="large" />
                 <div class="todo-content" @click="openEditModal(todo)">
@@ -73,7 +79,7 @@
                   <div class="todo-meta">
                     <span class="todo-date">
                       <el-icon><Calendar /></el-icon>
-                      {{ formatDate(todo.date) }}
+                      {{ formatDisplayDate(todo.date) }}
                     </span>
                     <span v-if="todo.time" class="todo-time">
                       <el-icon><Clock /></el-icon>
@@ -84,16 +90,7 @@
                     </el-tag>
                   </div>
                 </div>
-                <el-popconfirm
-                  title="确定删除该代办吗？"
-                  confirm-button-text="删除"
-                  cancel-button-text="取消"
-                  @confirm="deleteTodo(todo)"
-                >
-                  <template #reference>
-                    <el-button text :icon="Delete" class="delete-btn" />
-                  </template>
-                </el-popconfirm>
+                <el-button text :icon="Delete" class="delete-btn" @click="handleDelete(todo)" />
               </div>
             </div>
           </div>
@@ -140,38 +137,92 @@
                   </el-tag>
                 </div>
               </div>
-              <el-popconfirm
-                title="确定删除该代办吗？"
-                confirm-button-text="删除"
-                cancel-button-text="取消"
-                @confirm="deleteTodo(todo)"
-              >
-                <template #reference>
-                  <el-button text :icon="Delete" class="delete-btn" />
-                </template>
-              </el-popconfirm>
+              <el-button text :icon="Delete" class="delete-btn" @click="handleDelete(todo)" />
             </div>
           </div>
         </div>
       </el-card>
     </div>
 
-    <!-- 新增/编辑代办弹窗（同前，省略） -->
+    <!-- 新增/编辑代办弹窗 -->
     <el-dialog
       v-model="showModal"
       :title="modalMode === 'add' ? '新增代办' : '编辑代办'"
       width="500px"
       destroy-on-close
+      @close="closeModal"
     >
-      <!-- 表单内容与之前相同 -->
+      <el-form :model="editingTodo" label-width="60px">
+        <el-form-item label="标题" required>
+          <el-input v-model="editingTodo.title" placeholder="请输入标题" />
+        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="日期" required>
+              <el-date-picker
+                v-model="editingTodo.date"
+                type="date"
+                placeholder="选择日期"
+                value-format="YYYY-MM-DD"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="时间">
+              <el-time-picker
+                v-model="editingTodo.time"
+                placeholder="选择时间"
+                value-format="HH:mm"
+                style="width: 100%"
+              />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-form-item label="描述">
+          <el-input
+            v-model="editingTodo.description"
+            type="textarea"
+            :rows="2"
+            placeholder="请输入描述"
+          />
+        </el-form-item>
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="优先级">
+              <el-select v-model="editingTodo.priority" placeholder="选择优先级" style="width: 100%">
+                <el-option label="高" value="high" />
+                <el-option label="中" value="medium" />
+                <el-option label="低" value="low" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="分类">
+              <el-select v-model="editingTodo.category" placeholder="选择分类" style="width: 100%">
+                <el-option label="工作" value="工作" />
+                <el-option label="生活" value="生活" />
+                <el-option label="学习" value="学习" />
+                <el-option label="其他" value="其他" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+      <template #footer>
+        <span class="dialog-footer">
+          <el-button @click="closeModal">取消</el-button>
+          <el-button type="primary" @click="saveTodo">保存</el-button>
+        </span>
+      </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { request } from '@/utils/request'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, ArrowLeft, ArrowRight, Delete, Clock, Calendar } from '@element-plus/icons-vue'
 
 const STORAGE_KEY = 'workstation_todos_cache'
@@ -196,11 +247,71 @@ const editingTodo = reactive({ ...defaultTodo })
 const currentFilter = ref('all')
 const currentDate = ref(new Date())
 
-// 自定义星期头部（中文，从周一开始）
 const weekdays = ['一', '二', '三', '四', '五', '六', '日']
 
 const currentYear = computed(() => currentDate.value.getFullYear())
 const currentMonth = computed(() => currentDate.value.getMonth())
+
+const toDateStr = (date) => {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+const formatDisplayDate = (dateStr) => {
+  if (!dateStr) return ''
+  return dateStr.replace(/-/g, '/')
+}
+
+const calendarDays = computed(() => {
+  const year = currentYear.value
+  const month = currentMonth.value
+  const firstDay = new Date(year, month, 1)
+  let firstDayWeek = firstDay.getDay()
+  firstDayWeek = firstDayWeek === 0 ? 7 : firstDayWeek
+
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const daysInPrevMonth = new Date(year, month, 0).getDate()
+  const prevMonthDays = firstDayWeek - 1
+
+  const days = []
+  for (let i = prevMonthDays; i > 0; i--) {
+    const day = daysInPrevMonth - i + 1
+    const dateStr = toDateStr(new Date(year, month - 1, day))
+    days.push({
+      day,
+      isCurrentMonth: false,
+      dateStr,
+      todoCount: getUndoneCount(dateStr)
+    })
+  }
+  for (let i = 1; i <= daysInMonth; i++) {
+    const dateStr = toDateStr(new Date(year, month, i))
+    const isToday =
+      new Date().getFullYear() === year &&
+      new Date().getMonth() === month &&
+      new Date().getDate() === i
+    days.push({
+      day: i,
+      isCurrentMonth: true,
+      isToday,
+      dateStr,
+      todoCount: getUndoneCount(dateStr)
+    })
+  }
+  const remaining = 42 - days.length
+  for (let i = 1; i <= remaining; i++) {
+    const dateStr = toDateStr(new Date(year, month + 1, i))
+    days.push({
+      day: i,
+      isCurrentMonth: false,
+      dateStr,
+      todoCount: getUndoneCount(dateStr)
+    })
+  }
+  return days
+})
 
 const getUndoneCount = (dateStr) => {
   return todos.value.filter(t => t.date === dateStr && !t.completed).length
@@ -244,7 +355,6 @@ const categoryTagType = (cat) => {
 }
 
 const formatTime = (timeStr) => timeStr ? timeStr.substring(0, 5) : ''
-const formatDate = (dateStr) => dateStr ? dateStr.replace(/-/g, '/') : ''
 
 const fetchTodos = async () => {
   loading.value = true
@@ -290,7 +400,7 @@ const selectDate = (dateStr) => {
 
 const openAddModal = () => {
   modalMode.value = 'add'
-  Object.assign(editingTodo, defaultTodo, { id: null, date: selectedDate.value })
+  Object.assign(editingTodo, defaultTodo, { date: selectedDate.value })
   showModal.value = true
 }
 
@@ -349,6 +459,16 @@ const toggleComplete = async (todo) => {
     todo.completed = !todo.completed
     ElMessage.error('更新失败：' + error.message)
   }
+}
+
+const handleDelete = (todo) => {
+  ElMessageBox.confirm('确定删除该代办吗？', '提示', {
+    confirmButtonText: '删除',
+    cancelButtonText: '取消',
+    type: 'warning'
+  }).then(() => {
+    deleteTodo(todo)
+  }).catch(() => {})
 }
 
 const deleteTodo = async (todo) => {
@@ -486,16 +606,7 @@ const deleteTodo = async (todo) => {
   background: #e2e8f0;
 }
 
-/* 自定义日历样式 */
-.custom-calendar :deep(.el-calendar) {
-  --el-calendar-border: none;
-}
-
-.custom-calendar :deep(.el-calendar__header) {
-  display: none; /* 隐藏默认头部，使用自定义头部 */
-}
-
-.custom-calendar .calendar-weekdays {
+.calendar-weekdays {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   text-align: center;
@@ -503,76 +614,62 @@ const deleteTodo = async (todo) => {
   color: #64748b;
   font-size: 0.9rem;
   padding: 8px 0;
-  background: transparent;
-  margin-bottom: 8px;
+  margin-bottom: 4px;
 }
 
-.custom-calendar :deep(.el-calendar__body) {
+.calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
   padding: 0;
 }
 
-.custom-calendar :deep(.el-calendar-table) {
-  border-collapse: separate;
-  border-spacing: 4px;
-  table-layout: fixed;
-  width: 100%;
-}
-
-.custom-calendar :deep(.el-calendar-table td) {
-  border: none;
-  padding: 0;
+.calendar-day {
   background: #f8fafc;
   border-radius: 12px;
   transition: background 0.2s;
-  width: calc(100% / 7);
   aspect-ratio: 1 / 1;
-  position: relative;
-}
-
-.custom-calendar :deep(.el-calendar-table td .el-calendar-day) {
-  height: 100%;
-  padding: 0;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
+  position: relative;
+  cursor: pointer;
+  color: #1e293b;
 }
 
-.custom-calendar :deep(.el-calendar-table td.is-selected) {
-  background: #667eea;
-  color: white;
+.calendar-day.other-month {
+  background: transparent;
+  color: #94a3b8;
 }
 
-.custom-calendar :deep(.el-calendar-table td.is-today) {
+.calendar-day.today {
   background: #e0f2fe;
   color: #0369a1;
   font-weight: 600;
 }
 
-.custom-calendar :deep(.el-calendar-table td:hover) {
-  background: #e2e8f0;
+.calendar-day.selected {
+  background: #667eea;
+  color: white;
+  box-shadow: 0 4px 10px rgba(102, 126, 234, 0.3);
 }
 
-.calendar-day-cell {
-  height: 100%;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  cursor: pointer;
+.calendar-day:hover {
+  background: #e2e8f0;
 }
 
 .day-number {
   font-size: 0.9rem;
-  color: inherit;
   line-height: 1;
+  position: relative;
+  display: inline-block;
 }
 
 .todo-dot {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: -6px;
+  right: -6px;
   background: #ef4444;
   color: white;
   font-size: 0.6rem;
@@ -585,9 +682,9 @@ const deleteTodo = async (todo) => {
   justify-content: center;
   padding: 0 3px;
   box-sizing: border-box;
+  line-height: 1;
 }
 
-/* 超时任务区域（无卡片样式） */
 .overdue-section {
   background: white;
   border-radius: 24px;
@@ -641,11 +738,62 @@ const deleteTodo = async (todo) => {
   gap: 8px;
 }
 
+.overdue-item {
+  display: flex;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #f0f0f0;
+  transition: background 0.2s;
+}
+
+.overdue-item:hover {
+  background: #f9fafb;
+}
+
+.overdue-item.completed .todo-title {
+  text-decoration: line-through;
+  color: #94a3b8;
+}
+
+.overdue-item .todo-content {
+  flex: 1;
+  margin-left: 12px;
+  cursor: pointer;
+}
+
+.overdue-item .todo-title {
+  font-size: 1rem;
+  font-weight: 500;
+  color: #1e293b;
+  margin-bottom: 4px;
+}
+
+.overdue-item .todo-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.8rem;
+  color: #64748b;
+  flex-wrap: wrap;
+}
+
+.overdue-item .todo-meta .el-icon {
+  margin-right: 2px;
+  vertical-align: middle;
+}
+
+.overdue-item .delete-btn {
+  color: #94a3b8;
+}
+
+.overdue-item .delete-btn:hover {
+  color: #ef4444;
+}
+
 .empty-overdue {
   padding: 20px 0;
 }
 
-/* 右侧代办列表卡片 */
 .todos-list-card {
   flex: 1;
   border-radius: 24px;
@@ -688,7 +836,6 @@ const deleteTodo = async (todo) => {
   gap: 8px;
 }
 
-/* 公共代办条目样式 */
 .todo-item {
   display: flex;
   align-items: center;
@@ -752,7 +899,7 @@ const deleteTodo = async (todo) => {
   border-left: 4px solid #10b981;
 }
 
-.empty-list, .empty-overdue {
+.empty-list {
   padding: 40px 0;
 }
 
